@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { decodeFunctionResult, encodeFunctionData, parseAbiItem } from "viem";
 import { generatePrivateKey } from "viem/accounts";
-import { EZCCIP, torProtocol, verifyResponse } from "../dist/index.js";
+import { EZCCIP, recoverResponse, torProtocol } from "../dist/index.js";
 import { serveEZCCIP } from "../dist/serve.js";
 
 const sender = "0x0000000000000000000000000000000000000001";
@@ -20,7 +20,7 @@ try {
 		const res = await fetch(url, { method, body });
 		assert.equal(res.status, 200, method);
 		const { data: response } = await res.json();
-		const { result } = await verifyResponse({
+		const { result } = await recoverResponse({
 			protocol: "tor",
 			response,
 			calldata,

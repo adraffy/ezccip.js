@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { decodeFunctionResult, encodeFunctionData, type Hex, parseAbiItem, toFunctionSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { EZCCIP, ensProtocol, torProtocol, verifyResponse } from "../src/index.js";
+import { EZCCIP, ensProtocol, recoverResponse, torProtocol } from "../src/index.js";
 import { serveEZCCIP } from "../src/serve.js";
 
 const SENDER = "0x0000000000000000000000000000000000000001";
@@ -164,7 +164,7 @@ describe("serveEZCCIP", () => {
 		await using ccip = await serveEZCCIP(ezccip, { log: false });
 		const request = encodeFunctionData({ abi: [f], args: [7n] });
 		const { data: response } = (await (await post(ccip.endpoint, request)).json()) as { data: Hex };
-		const { result } = await verifyResponse({
+		const { result } = await recoverResponse({
 			protocol: "ens",
 			response,
 			calldata: request,

@@ -28,15 +28,15 @@ export {
 	getResponseHash,
 	type Protocol,
 	type ProtocolSignParameters,
+	type RecoverResponseParameters,
 	type ResponseHashParameters,
 	rawProtocol,
+	recoverResponse,
 	type SignedProtocolName,
 	type Signer,
 	type SignerLike,
 	signResponse,
 	torProtocol,
 	toSigner,
-	type VerifyResponseParameters,
-	verifyResponse,
 } from "./signing.js";
 export type { BytesLike, Handler, HandlerFunction, HandlerResult } from "./types.js";

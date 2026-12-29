@@ -30,7 +30,7 @@ import {
 	type History,
 	type ReadContext,
 	rawProtocol,
-	verifyResponse,
+	recoverResponse,
 } from "../src/index.js";
 
 const sender = getAddress("0x0000000000000000000000000000000000000001");
@@ -312,7 +312,7 @@ describe("handleRead", () => {
 		});
 		const { data, context } = await ezccip.handleRequest(sender, handler.selector);
 		expect(context.protocol.name).toBe("ens");
-		const verified = await verifyResponse({
+		const verified = await recoverResponse({
 			protocol: "ens",
 			response: data,
 			calldata: handler.selector,
@@ -328,7 +328,7 @@ describe("handleRead", () => {
 		});
 		const { data } = await ezccip.handleRequest(sender, handler.selector);
 		expect(
-			verifyResponse({ protocol: "ens", response: data, calldata: handler.selector, origin: sender }),
+			recoverResponse({ protocol: "ens", response: data, calldata: handler.selector, origin: sender }),
 		).resolves.toBeDefined();
 	});
 

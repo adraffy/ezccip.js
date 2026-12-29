@@ -143,7 +143,7 @@ export async function signResponse({
 	);
 }
 
-export type VerifyResponseParameters = {
+export type RecoverResponseParameters = {
 	protocol: SignedProtocolName;
 	/** Signed response from the gateway. */
 	response: Hex;
@@ -158,17 +158,17 @@ export type VerifyResponseParameters = {
 };
 
 /**
- * Decodes a signed response, recovers its signer, and checks it the way the onchain verifier would:
- * throws if it has expired, or if `signer` is set and doesn't match.
+ * Decodes an `"ens"` or `"tor"` response and recovers its signer (ECDSA), checking it the way the onchain
+ * verifier would: throws if it has expired, or if `signer` is set and doesn't match. For tests: serving doesn't need it.
  */
-export async function verifyResponse({
+export async function recoverResponse({
 	protocol,
 	response,
 	calldata,
 	origin,
 	signer: expected,
 	now = Math.floor(Date.now() / 1000),
-}: VerifyResponseParameters): Promise<{ result: Hex; expires: bigint; signer: Address }> {
+}: RecoverResponseParameters): Promise<{ result: Hex; expires: bigint; signer: Address }> {
 	const [a, expires, b] = decodeAbiParameters(RESPONSE_PARAMETERS, response);
 	const [result, signature] = protocol === "tor" ? [b, a] : [a, b];
 	const hash = getResponseHash({ protocol, origin, expires, calldata, result });

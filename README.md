@@ -240,13 +240,13 @@ new EZCCIP({ protocol: myProtocol });
 
 `expires` comes from `ttl`, and `calldata` is the request's calldata.
 
-### Verifying responses
+### Recovering responses
 
-Checks an `"ens"` or `"tor"` response the way the onchain verifier would: throws if it has expired, or if `signer` is given and doesn't match. Useful for tests; serving doesn't need it, since the contract verifies.
+Decodes an `"ens"` or `"tor"` response and recovers its signer, checking it the way the onchain verifier would: throws if it has expired, or if `signer` is given and doesn't match. Useful for tests; serving doesn't need it, since the contract verifies.
 
 ```ts
-import { verifyResponse } from "@adraffy/ezccip";
-const { result, expires, signer } = await verifyResponse({ protocol: "ens", response, calldata, origin, signer: expected });
+import { recoverResponse } from "@adraffy/ezccip";
+const { result, expires, signer } = await recoverResponse({ protocol: "ens", response, calldata, origin, signer: expected });
 ```
 
 ## Development
@@ -270,7 +270,8 @@ bun run smoke  # build, then run dist/ on Node
 - `ctx.signer` and the `signer` option of `handleRequest()` &rarr; set `protocol` instead
 - `serveEZCCIP(resolve, { signer })` &rarr; `serveEZCCIP(resolve, { protocol: ensProtocol(signer) })`
 - `EZCCIPServer.context` (the TOR context) is removed; the startup log shows the signer
-- `SignedProtocol` &rarr; `SignedProtocolName` (still `"ens" | "tor"`, for `getResponseHash` and `verifyResponse`)
+- `SignedProtocol` &rarr; `SignedProtocolName` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`)
+- `verifyResponse` &rarr; `recoverResponse` (same parameters and checks; it only applies to the ECDSA formats, since it recovers the signer)
 
 ### Migrating from 0.1
 
