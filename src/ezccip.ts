@@ -20,16 +20,14 @@ import { MULTICALL, RESOLVE } from "./ens/abi.js";
 import { createENSIP10Handler, type ENSIP10Parameters } from "./ens/ensip10.js";
 import { CCIPReadError, encodeErrorString } from "./errors.js";
 import { History } from "./history.js";
-import { checkProtocol, type Protocol, type Signer, type SignerLike, signResponse, toSigner } from "./signing.js";
+import { checkProtocol, type Protocol, rawProtocol } from "./signing.js";
 import type { BytesLike, Handler, HandlerFunction } from "./types.js";
 import { bytesLikeToHex, checkOrigin, checkTTL, decodeArgs, getSelector } from "./utils.js";
 
 /** How responses are signed. `handleRequest()` can override them per request, and handlers on `ctx`. */
 export type EZCCIPOptions = {
-	/** (default: `"ens"` with a signer, otherwise `"raw"`) */
+	/** eg. `ensProtocol(privateKey)` or `torProtocol(account)`. (default: {@link rawProtocol}) */
 	protocol?: Protocol | undefined;
-	/** A private key or eg. a viem `LocalAccount`. */
-	signer?: SignerLike | undefined;
 	/** Response lifetime in seconds. (default: 60) */
 	ttl?: number | undefined;
 };
@@ -72,37 +70,22 @@ const MULTICALL_SELECTOR = toFunctionSelector(MULTICALL);
  *
  * @example
  * ```ts
- * const ezccip = new EZCCIP({ signer: privateKey });
+ * const ezccip = new EZCCIP({ protocol: ensProtocol(privateKey) });
  * ezccip.addFunctionHandler("function plus(uint256 a, uint256 b) returns (uint256)", ([a, b]) => [a + b]);
  * const { data } = await ezccip.handleRequest(sender, calldata);
  * ```
  */
 export class EZCCIP {
-	#signer: Signer | undefined;
 	#protocol: Protocol;
 	readonly #ttl: number;
 	readonly #handlers = new Map<Hex, Handler<any>>();
 
-	constructor({ signer, protocol, ttl = 60 }: EZCCIPOptions = {}) {
-		this.#signer = signer ? toSigner(signer) : undefined;
-		this.#protocol = checkProtocol(protocol ?? (signer ? "ens" : "raw"));
+	constructor({ protocol = rawProtocol, ttl = 60 }: EZCCIPOptions = {}) {
+		this.#protocol = checkProtocol(protocol);
 		this.#ttl = checkTTL(ttl);
 	}
 
-	/** Default signer. Set a private key or eg. a viem `LocalAccount`, or `undefined` to clear it. */
-	get signer(): Signer | undefined {
-		return this.#signer;
-	}
-	set signer(signer: SignerLike | undefined) {
-		this.#signer = signer ? toSigner(signer) : undefined;
-	}
-
-	/** Address of the default signer. */
-	get signerAddress(): Address | undefined {
-		return this.#signer?.address;
-	}
-
-	/** Default protocol. (default: `"ens"` if constructed with a signer, otherwise `"raw"`) */
+	/** Default protocol, eg. `ensProtocol(privateKey)`. Set it to change the signer or format. */
 	get protocol(): Protocol {
 		return this.#protocol;
 	}
@@ -198,7 +181,7 @@ export class EZCCIP {
 	async handleRequest(
 		sender: Hex,
 		calldata: Hex,
-		{ origin = sender, chainId, protocol, signer, ttl, extra = {} }: HandleRequestOptions = {},
+		{ origin = sender, chainId, protocol, ttl, extra = {} }: HandleRequestOptions = {},
 	): Promise<HandleRequestReturnType> {
 		if (!isAddress(sender, { strict: false })) throw new CCIPReadError("expected sender address", { status: 400 });
 		if (!isHex(calldata) || calldata.length < 10) throw new CCIPReadError("expected calldata", { status: 400 });
@@ -212,8 +195,7 @@ export class EZCCIP {
 			calldata,
 			origin: getAddress(origin),
 			chainId,
-			protocol: protocol ?? this.#protocol,
-			signer: signer ?? this.#signer,
+			protocol: protocol ? checkProtocol(protocol) : this.#protocol,
 			ttl: ttl ?? this.#ttl,
 			extra,
 		};
@@ -224,14 +206,9 @@ export class EZCCIP {
 
 	/** Signs a result as the handlers left the context. */
 	async #sign(calldata: Hex, result: Hex, ctx: ReadContext): Promise<Hex> {
-		const { protocol, signer } = ctx;
 		const origin = checkOrigin(ctx.origin);
-		const ttl = checkTTL(ctx.ttl);
-		if (protocol === "raw") return result;
-		if (!signer) throw new CCIPReadError(`protocol "${protocol}" requires a signer`);
-		const expires = BigInt(Math.floor(Date.now() / 1000 + ttl));
-		// an unknown protocol throws in getResponseHash()
-		return signResponse({ protocol, signer: toSigner(signer), origin, expires, calldata, result });
+		const expires = BigInt(Math.floor(Date.now() / 1000 + checkTTL(ctx.ttl)));
+		return ctx.protocol.sign({ origin, chainId: ctx.chainId, expires, calldata, result });
 	}
 
 	async #call(calldata: Hex, ctx: ReadContext, history: History, isSubcall: boolean): Promise<Hex> {

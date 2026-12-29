@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { decodeFunctionResult, encodeFunctionData, type Hex, parseAbiItem, toFunctionSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { EZCCIP, verifyResponse } from "../src/index.js";
+import { EZCCIP, ensProtocol, recoverResponse, torProtocol } from "../src/index.js";
 import { serveEZCCIP } from "../src/serve.js";
 
 const SENDER = "0x0000000000000000000000000000000000000001";
@@ -33,7 +33,6 @@ describe("serveEZCCIP", () => {
 		});
 		const ccip = await serveEZCCIP(make());
 		expect(ccip.endpoint).toBe(`http://localhost:${ccip.port}`);
-		expect(ccip.context).toBe(ccip.endpoint);
 
 		const res = await post(ccip.endpoint, encodeFunctionData({ abi: [f], args: [1n] }));
 		const { data } = (await res.json()) as { data: Hex };
@@ -42,7 +41,7 @@ describe("serveEZCCIP", () => {
 
 		await ccip.shutdown();
 		expect(lines).toHaveLength(4);
-		expect(lines[0]).toBe(`Serving "raw" ${ccip.endpoint}`);
+		expect(lines[0]).toBe(`Serving "raw" ${ccip.endpoint}`); // no signer
 		expect(lines[1]).toMatch(new RegExp(` \\?:${SENDER} f\\(1\\)$`));
 		expect(lines[2]).toMatch(/ POST \/ 500 Error: chonk/);
 		expect(lines[3]).toMatch(/^Shutdown<\d+ms>$/);
@@ -138,42 +137,39 @@ describe("serveEZCCIP", () => {
 		expect(decodeFunctionResult({ abi: [text], data: answer })).toBe(""); // {} is empty, not UnreachableName
 	});
 
-	test("resolve function: default signer", async () => {
+	test("resolve function: ens with a random key", async () => {
 		await using a = await serveEZCCIP(() => ({ text: () => "Raffy" }), { log: false });
-		await using b = await serveEZCCIP(() => undefined, { log: false, signer: undefined });
-		expect(a.ezccip.signerAddress).toBeDefined();
-		expect(a.ezccip.signerAddress).not.toBe(b.ezccip.signerAddress); // random per server
-		expect(a.ezccip.protocol).toBe("ens");
-		expect(a.context).toBe(`${a.ezccip.signerAddress} ${a.endpoint}`);
+		await using b = await serveEZCCIP(() => undefined, { log: false, protocol: undefined });
+		expect(a.ezccip.protocol.name).toBe("ens");
+		expect(a.ezccip.protocol.signerAddress).toBeDefined();
+		expect(a.ezccip.protocol.signerAddress).not.toBe(b.ezccip.protocol.signerAddress); // random per server
 		expect(a.ezccip.findHandler("resolve")).toBeDefined();
 	});
 
-	test("resolve function + signer", async () => {
+	test("resolve function + protocol", async () => {
 		const privateKey = generatePrivateKey();
 		const { address } = privateKeyToAccount(privateKey);
 		await using ccip = await serveEZCCIP(() => ({ text: () => "Raffy" }), {
-			signer: privateKey,
-			protocol: "tor",
+			protocol: torProtocol(privateKey),
 			log: false,
 		});
-		expect(ccip.ezccip.signerAddress).toBe(address);
-		expect(ccip.context).toBe(`${address} ${ccip.endpoint}`);
-		expect(ccip.ezccip.protocol).toBe("tor");
+		expect(ccip.ezccip.protocol.name).toBe("tor");
+		expect(ccip.ezccip.protocol.signerAddress).toBe(address);
 		expect(ccip.ezccip.findHandler("resolve")).toBeDefined();
 	});
 
 	test("verify over http", async () => {
-		const ezccip = new EZCCIP({ signer: generatePrivateKey() });
+		const ezccip = new EZCCIP({ protocol: ensProtocol(generatePrivateKey()) });
 		ezccip.addFunctionHandler(f, ([x]) => [x]);
 		await using ccip = await serveEZCCIP(ezccip, { log: false });
 		const request = encodeFunctionData({ abi: [f], args: [7n] });
 		const { data: response } = (await (await post(ccip.endpoint, request)).json()) as { data: Hex };
-		const { result } = await verifyResponse({
+		const { result } = await recoverResponse({
 			protocol: "ens",
 			response,
 			calldata: request,
 			origin: SENDER,
-			signer: ccip.ezccip.signerAddress,
+			signer: ccip.ezccip.protocol.signerAddress,
 		});
 		expect(decodeFunctionResult({ abi: [f], data: result })).toBe(7n);
 	});

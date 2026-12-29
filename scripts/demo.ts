@@ -1,14 +1,13 @@
 // bun run scripts/demo.ts (PORT=8016)
 
 import pkg from "../package.json" with { type: "json" };
-import { COIN_TYPE_DEFAULT, COIN_TYPE_ETH, EZCCIP } from "../src/index.js";
+import { COIN_TYPE_DEFAULT, COIN_TYPE_ETH, EZCCIP, torProtocol } from "../src/index.js";
 import { serveEZCCIP } from "../src/serve.js";
 
 const ezccip = new EZCCIP({
 	// public demo key: do not use in production
 	// address: 0xd00d726b2aD6C81E894DC6B87BE6Ce9c5572D2cd
-	signer: "0xbd1e630bd00f12f0810083ea3bd2be936ead3b2fa84d1bd6690c77da043e9e02",
-	protocol: "tor",
+	protocol: torProtocol("0xbd1e630bd00f12f0810083ea3bd2be936ead3b2fa84d1bd6690c77da043e9e02"),
 });
 
 ezccip.addFunctionHandler("function example(uint256 a, uint256 b) returns (uint256)", ([a, b]) => [a * 1000n + b]);
@@ -54,7 +53,7 @@ ezccip.enableENSIP10({
 					case "url":
 						return "https://github.com/adraffy/ezccip.js";
 					case "location":
-						return `Protocol(${ctx.protocol}) Sender(${ctx.sender})`;
+						return `Protocol(${ctx.protocol.name}) Sender(${ctx.sender})`;
 				}
 			},
 			pubkey: () => ({ x: 1n, y: 2n }),

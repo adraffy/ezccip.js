@@ -37,7 +37,7 @@ src/
   types.ts      shared public types: Handler, HandlerFunction, HandlerResult, BytesLike
   http.ts       shared HTTP pieces: parse GET path / POST body, originFromQuery, CORS headers, describeError (internal)
   fetch.ts      createFetchHandler(): fetch(Request) => Response adapter
-  signing.ts    "raw" | "ens" | "tor" protocols, Signer/SignerLike, signResponse, verifyResponse
+  signing.ts    Protocol objects (rawProtocol, ensProtocol, torProtocol), Signer/SignerLike, signResponse, recoverResponse
   history.ts    History: per-call log entry; tree via children (multicall) and inner (resolve)
   errors.ts     CCIPReadError (carries HTTP status); publicErrorMessage, encodeErrorString (internal)
   serve.ts      serveEZCCIP(): node:http quick server (Node, Bun, Deno), separate export "@adraffy/ezccip/serve"
@@ -56,7 +56,7 @@ test/           mirrors src/ (test/ens/* for src/ens/*)
 
 - **Relative imports use `.js` extensions** (`import { x } from "./http.js"`), even though the files are `.ts`. `tsc` does not rewrite `.ts` specifiers inside emitted `.d.ts` files, so `.ts` imports break consumers.
 - **Types come from the ABI.** `addFunctionHandler(fn, handler)` takes a human-readable signature that must start with `function ` (parsed as-is by viem's `parseAbiItem`) or a viem `AbiFunction`. `addAbiHandler(abi, functionName, handler)` takes an `Abi` or human-readable signatures (eg. with `struct`s) and a name that must not be overloaded; it delegates to `addFunctionHandler`. Keep them as separate methods with one signature each, not overloads, and the handler's `args` and return tuple are inferred from it. Keep this inference working, and add `expectTypeOf` / `@ts-expect-error` checks in tests when you change handler or context types.
-- **Handler signature** is `(args, ctx, history) => result`, like the original. `ctx` is a `ReadContext`: one plain object per request, shared by every call in it (including `multicall` subcalls). `origin`, `protocol`, `signer`, `ttl`, and `extra` are plain mutable fields with no getters/setters; they are validated once, when signing (`#sign`). `history` is the per-call log entry. Sign with the `calldata` local in `handleRequest`, never `ctx.calldata`.
+- **Handler signature** is `(args, ctx, history) => result`, like the original. `ctx` is a `ReadContext`: one plain object per request, shared by every call in it (including `multicall` subcalls). `origin`, `protocol`, `ttl`, and `extra` are plain mutable fields with no getters/setters; `origin` and `ttl` are validated once, when signing (`#sign`). `history` is the per-call log entry. Sign with the `calldata` local in `handleRequest`, never `ctx.calldata`.
 - **`multicall`** is handled in `#call`, not registered as a handler, so it can't be replaced and isn't listed in `handlers`.
 - **`History`** only exists to build the log line: `name`, `show` (`readonly unknown[] | false`), `error`, `children`, `inner`. Don't add fields that aren't printed.
 - **Public exports** are listed explicitly in `src/index.ts`. Keep internal helpers (eg. `encodeErrorString`, `formatCoinType`, the ABI items) out of it; tests may import internal modules directly.
@@ -65,21 +65,21 @@ test/           mirrors src/ (test/ens/* for src/ens/*)
 - **Object parameters**: `enableENSIP10({ resolve, ...options })` (returns the instance, for chaining) and the signing functions take a single object. `serveEZCCIP` takes an `EZCCIP` or a `resolve` function, then options; only the `resolve` form creates the instance, with a random signer unless one is given.
 - **Multicall** is only answered as the outer call; subcalls cannot be `multicall()`. Inside `resolve()`, `processENSIP10` allows one `multicall()` at the top of the inner data, and its subcalls cannot be `multicall()` either. There is no recursion limit option.
 - **Results**: a tuple is ABI-encoded with the function outputs, and `Hex`/`Uint8Array` is treated as already encoded. Returning nothing is only allowed (by type) for functions without outputs.
-- **Options are private**: `EZCCIP` copies its options at construction. Don't add a public `options` property; expose accessors if something is needed (eg. `signer` and `protocol` have getters and validating setters, `signerAddress` is read-only).
-- **Protocol is concrete**: `EZCCIP` stores a `Protocol` (`"ens"` if constructed with a signer, otherwise `"raw"`), validated with `checkProtocol` only in the constructor and setter. `ctx.protocol` is never `undefined`; `#sign` doesn't revalidate it (an unknown value throws in `getResponseHash`). Setting a signer doesn't change the protocol.
+- **Options are private**: `EZCCIP` copies its options at construction. Don't add a public `options` property; expose accessors if something is needed (eg. `protocol` has a getter and a validating setter).
+- **Protocols are objects** `{ name, signerAddress?, sign(parameters) }` and own their signer: `rawProtocol` (default), `ensProtocol(signer)`, `torProtocol(signer)`, or a user's own. There is no separate `signer` option or `ctx.signer`; changing the signer means setting `protocol`. `checkProtocol` (internal) runs only at the boundaries (constructor, setter, `handleRequest` option); `#sign` calls `ctx.protocol.sign({ origin, chainId, expires, calldata, result })`. There is no `verify` on protocols: the resolver contract verifies, and `recoverResponse` is a test helper for `"ens"`/`"tor"` (it recovers the ECDSA signer, so it can't apply to other protocols).
 - **Errors**: `CCIPReadError` messages and statuses reach clients (400 bad input, 404 unknown function/profile, 405 method). Any other error is a 500 with message `"internal error"` (see `publicErrorMessage`), and the real error goes to `onError` and `History`. Inside `multicall`, failed subcalls are encoded as `Error(string)` using the same rule.
 - **Generic naming** follows viem: lowercase type parameters (`abiFunction`, `extra`), `XParameters` / `XReturnType` for function inputs and outputs, object parameters for public functions with more than two inputs.
 - **`extra`** is `ctx.extra: Record<string, unknown>`, not generic. Callers of `handleRequest()` fill it: `serveEZCCIP` copies its `extra` option and sets `ip`; `createFetchHandler` copies the fields of its second argument (eg. Cloudflare `env`).
 - **Origin comes from the query**: `?origin=0x...&chainId=1` (`originFromQuery`, the default `parseOrigin`, which returns `{ origin?, chainId? }`). Don't parse addresses out of path components. `chainId` is `ctx.chainId` (readonly, not signed).
-- **Core has no HTTP.** `EZCCIP` knows nothing about `Request`, CORS, URLs, or origin parsing. `handleRequest(sender, calldata, { origin, chainId, protocol, signer, ttl, extra })` validates input, throws `CCIPReadError`s, and returns `{ data, context, history }`; origin defaults to `sender`. HTTP lives in the adapters, `createFetchHandler` (`src/fetch.ts`) and `serveEZCCIP` (`src/serve.ts`), which each do their own try/catch, logging, and response; they share only parsing helpers, CORS headers, and the options `cors`, `parseOrigin`, `log`. `serveEZCCIP` reads `{sender, data}` straight from the `node:http` request; don't route it through a fetch `Request`.
+- **Core has no HTTP.** `EZCCIP` knows nothing about `Request`, CORS, URLs, or origin parsing. `handleRequest(sender, calldata, { origin, chainId, protocol, ttl, extra })` validates input, throws `CCIPReadError`s, and returns `{ data, context, history }`; origin defaults to `sender`. HTTP lives in the adapters, `createFetchHandler` (`src/fetch.ts`) and `serveEZCCIP` (`src/serve.ts`), which each do their own try/catch, logging, and response; they share only parsing helpers, CORS headers, and the options `cors`, `parseOrigin`, `log`. `serveEZCCIP` reads `{sender, data}` straight from the `node:http` request; don't route it through a fetch `Request`.
 - **No signal handlers or global side effects in `src/`.** `serveEZCCIP` logs, but process lifecycle belongs to the caller (see `scripts/demo.ts`).
 - Public API changes should update `README.md` (including the migration section) and `src/index.ts`.
 
 ## Signing protocols
 
-- `"ens"`: hash `keccak256(0x1900 . origin . uint64 expires . keccak256(calldata) . keccak256(result))`, response `abi.encode(bytes result, uint64 expires, bytes sig)`.
-- `"tor"`: hash `keccak256(origin . uint64 expires . keccak256(calldata) . keccak256(result))`, response `abi.encode(bytes sig, uint64 expires, bytes result)`.
-- `"raw"`: the result itself.
+- `ensProtocol` (`"ens"`): hash `keccak256(0x1900 . origin . uint64 expires . keccak256(calldata) . keccak256(result))`, response `abi.encode(bytes result, uint64 expires, bytes sig)`.
+- `torProtocol` (`"tor"`): hash `keccak256(origin . uint64 expires . keccak256(calldata) . keccak256(result))`, response `abi.encode(bytes sig, uint64 expires, bytes result)`.
+- `rawProtocol` (`"raw"`): the result itself.
 
 These layouts must match the onchain verifiers. `test/signing.test.ts` pins them; don't change them without a matching contract change.
 

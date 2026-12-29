@@ -20,6 +20,7 @@ import {
 	parseCCIPReadBody,
 	parseCCIPReadPath,
 } from "./http.js";
+import { ensProtocol } from "./signing.js";
 
 /** Largest request body accepted, in bytes. */
 const MAX_BODY_SIZE = 1 << 20;
@@ -39,8 +40,6 @@ export type EZCCIPServer = {
 	readonly port: number;
 	/** eg. `http://localhost:8016` */
 	readonly endpoint: string;
-	/** TOR context: `"{signer} {endpoint}"`, or just the endpoint without a signer. */
-	readonly context: string;
 	/** Stops the server and closes open connections. Safe to call more than once. */
 	shutdown(): Promise<void>;
 	[Symbol.asyncDispose](): Promise<void>;
@@ -49,7 +48,7 @@ export type EZCCIPServer = {
 /**
  * Serve an {@link EZCCIP} instance over HTTP, or an ENSIP-10 `resolve` function:
  * `serveEZCCIP(resolve, options)` is `serveEZCCIP(new EZCCIP(options).enableENSIP10({ resolve }), options)`,
- * signed with a random key unless `signer` is set.
+ * signed with `ensProtocol()` and a random key unless `protocol` is set.
  *
  * Answers `POST {sender, data}` and `GET .../{sender}/{data}.json` with `{data}`, or `{message}` and an HTTP status.
  *
@@ -76,7 +75,9 @@ export async function serveEZCCIP(
 	const ezccip =
 		arg instanceof EZCCIP
 			? arg
-			: new EZCCIP({ ...options, signer: options.signer ?? generatePrivateKey() }).enableENSIP10({ resolve: arg });
+			: new EZCCIP({ ...options, protocol: options.protocol ?? ensProtocol(generatePrivateKey()) }).enableENSIP10({
+					resolve: arg,
+				});
 	const { port = 0, hostname, log = true, cors = true, parseOrigin = originFromQuery, extra } = options;
 	const print = log ? (...a: unknown[]) => console.log(new Date(), ...a) : undefined;
 	const headers = cors ? CORS_HEADERS : {};
@@ -115,9 +116,8 @@ export async function serveEZCCIP(
 	const address = server.address() as AddressInfo;
 	const host = !hostname || hostname === "0.0.0.0" || hostname === "::" ? "localhost" : hostname;
 	const endpoint = `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`;
-	const signer = ezccip.signerAddress;
-	const context = signer ? `${signer} ${endpoint}` : endpoint;
-	print?.(`Serving "${ezccip.protocol}" ${context}`);
+	const { name, signerAddress } = ezccip.protocol;
+	print?.(`Serving "${name}" ${endpoint}${signerAddress ? ` signer=${signerAddress}` : ""}`);
 
 	let stopping: Promise<void> | undefined;
 	const shutdown = () => {
@@ -135,7 +135,6 @@ export async function serveEZCCIP(
 		server,
 		port: address.port,
 		endpoint,
-		context,
 		shutdown,
 		[Symbol.asyncDispose]: shutdown,
 	};

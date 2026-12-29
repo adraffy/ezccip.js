@@ -24,15 +24,19 @@ export {
 	type RequestOrigin,
 } from "./http.js";
 export {
+	ensProtocol,
 	getResponseHash,
 	type Protocol,
+	type ProtocolSignParameters,
+	type RecoverableProtocolName,
+	type RecoverResponseParameters,
 	type ResponseHashParameters,
-	type SignedProtocol,
+	rawProtocol,
+	recoverResponse,
 	type Signer,
 	type SignerLike,
 	signResponse,
+	torProtocol,
 	toSigner,
-	type VerifyResponseParameters,
-	verifyResponse,
 } from "./signing.js";
 export type { BytesLike, Handler, HandlerFunction, HandlerResult } from "./types.js";

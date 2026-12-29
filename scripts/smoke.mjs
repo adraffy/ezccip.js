@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { decodeFunctionResult, encodeFunctionData, parseAbiItem } from "viem";
 import { generatePrivateKey } from "viem/accounts";
-import { EZCCIP, verifyResponse } from "../dist/index.js";
+import { EZCCIP, recoverResponse, torProtocol } from "../dist/index.js";
 import { serveEZCCIP } from "../dist/serve.js";
 
 const sender = "0x0000000000000000000000000000000000000001";
 const fn = parseAbiItem("function plus(uint256 a, uint256 b) returns (uint256)");
-const ezccip = new EZCCIP({ signer: generatePrivateKey(), protocol: "tor" });
+const ezccip = new EZCCIP({ protocol: torProtocol(generatePrivateKey()) });
 ezccip.addFunctionHandler(fn, ([a, b]) => [a + b]);
 
 const ccip = await serveEZCCIP(ezccip, { log: false });
@@ -20,12 +20,12 @@ try {
 		const res = await fetch(url, { method, body });
 		assert.equal(res.status, 200, method);
 		const { data: response } = await res.json();
-		const { result } = await verifyResponse({
+		const { result } = await recoverResponse({
 			protocol: "tor",
 			response,
 			calldata,
 			origin: sender,
-			signer: ezccip.signerAddress,
+			signer: ezccip.protocol.signerAddress,
 		});
 		assert.equal(decodeFunctionResult({ abi: [fn], data: result }), 3n, method);
 	}
