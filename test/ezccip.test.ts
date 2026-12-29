@@ -25,9 +25,11 @@ import { MULTICALL, RESOLVE, UNREACHABLE_NAME } from "../src/ens/abi.js";
 import {
 	CCIPReadError,
 	EZCCIP,
+	ensProtocol,
 	type HandlerFunction,
 	type History,
 	type ReadContext,
+	rawProtocol,
 	verifyResponse,
 } from "../src/index.js";
 
@@ -40,7 +42,7 @@ function encode(abiFunction: AbiFunction, args: readonly unknown[] = []) {
 
 /** Calls a function through `handleRead` and returns the decoded outputs as an array. */
 async function call(ezccip: EZCCIP, abiFunction: AbiFunction, args: readonly unknown[] = []) {
-	const { data } = await ezccip.handleRequest(sender, encode(abiFunction, args), { protocol: "raw" });
+	const { data } = await ezccip.handleRequest(sender, encode(abiFunction, args), { protocol: rawProtocol });
 	return decodeAbiParameters(abiFunction.outputs, data) as readonly unknown[];
 }
 
@@ -223,8 +225,7 @@ describe("handleRead", () => {
 		ezccip.addFunctionHandler(fn, (_, ctx) => {
 			expect(ctx.calldata).toBe(encode(fn));
 			expect(ctx.ttl).toBe(5);
-			expect(ctx.protocol).toBe("raw");
-			expect(ctx.signer).toBeUndefined();
+			expect(ctx.protocol).toBe(rawProtocol);
 			return [ctx.sender, ctx.origin];
 		});
 		const origin = "0x0000000000000000000000000000000000000002";
@@ -297,21 +298,20 @@ describe("handleRead", () => {
 	});
 
 	test("fractional ttl", async () => {
-		const ezccip = new EZCCIP({ signer: generatePrivateKey(), ttl: 1.5 });
+		const ezccip = new EZCCIP({ protocol: ensProtocol(generatePrivateKey()), ttl: 1.5 });
 		const handler = ezccip.addFunctionHandler("function f()", () => {});
 		expect((await ezccip.handleRequest(sender, handler.selector)).data).toBeDefined();
 	});
 
-	test("handler sets signer and protocol", async () => {
+	test("handler sets protocol", async () => {
 		const ezccip = new EZCCIP();
 		const signer = generatePrivateKey();
 		const handler = ezccip.addFunctionHandler("function f()", (_, ctx) => {
-			expect(ctx.protocol).toBe("raw");
-			ctx.signer = signer;
-			ctx.protocol = "ens";
+			expect(ctx.protocol).toBe(rawProtocol);
+			ctx.protocol = ensProtocol(signer);
 		});
 		const { data, context } = await ezccip.handleRequest(sender, handler.selector);
-		expect(context.protocol).toBe("ens");
+		expect(context.protocol.name).toBe("ens");
 		const verified = await verifyResponse({
 			protocol: "ens",
 			response: data,
@@ -322,7 +322,7 @@ describe("handleRead", () => {
 	});
 
 	test("signs the request calldata, not ctx.calldata", async () => {
-		const ezccip = new EZCCIP({ signer: generatePrivateKey() });
+		const ezccip = new EZCCIP({ protocol: ensProtocol(generatePrivateKey()) });
 		const handler = ezccip.addFunctionHandler("function f()", (_, ctx) => {
 			(ctx as { calldata: Hex }).calldata = "0x12345678";
 		});
@@ -407,18 +407,11 @@ describe("multicall", () => {
 	});
 });
 
-test("unknown protocol", () => {
-	expect(() => new EZCCIP({ protocol: "nope" as never })).toThrow("unknown protocol");
+test("invalid protocol", () => {
+	expect(() => new EZCCIP({ protocol: "ens" as never })).toThrow("invalid protocol");
 	expect(() => {
 		new EZCCIP().protocol = "nope" as never;
-	}).toThrow("unknown protocol");
-	const ezccip = new EZCCIP({ signer: generatePrivateKey() });
-	ezccip.addFunctionHandler("function f()", (_, ctx) => {
-		ctx.protocol = "nope" as never;
-	});
-	expect(ezccip.handleRequest("0x0000000000000000000000000000000000000001", "0x26121ff0")).rejects.toThrow(
-		"unknown protocol",
-	);
+	}).toThrow("invalid protocol");
 	expect(new EZCCIP().enableENSIP10({ resolve: () => undefined })).toBeInstanceOf(EZCCIP);
 });
 

@@ -24,13 +24,17 @@ export {
 	type RequestOrigin,
 } from "./http.js";
 export {
+	ensProtocol,
 	getResponseHash,
 	type Protocol,
+	type ProtocolSignParameters,
 	type ResponseHashParameters,
-	type SignedProtocol,
+	rawProtocol,
+	type SignedProtocolName,
 	type Signer,
 	type SignerLike,
 	signResponse,
+	torProtocol,
 	toSigner,
 	type VerifyResponseParameters,
 	verifyResponse,

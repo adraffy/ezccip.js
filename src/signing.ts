@@ -13,27 +13,71 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-/** Response signing protocol that requires a {@link Signer}. */
-export type SignedProtocol = "ens" | "tor";
+/** Response formats signed with a {@link Signer} (secp256k1 ECDSA, recovered onchain). */
+export type SignedProtocolName = "ens" | "tor";
+
+/** What a protocol signs: the answer, and what it answers. */
+export type ProtocolSignParameters = {
+	/** Contract that will verify the response. */
+	origin: Address;
+	/** Chain of the origin, if known. */
+	chainId: number | undefined;
+	/** Unix timestamp in seconds, from the request's `ttl`. */
+	expires: bigint;
+	/** Calldata of the request. */
+	calldata: Hex;
+	/** ABI-encoded answer. */
+	result: Hex;
+};
 
 /**
- * Response signing protocol.
- * - `"raw"` &mdash; unsigned (EVM Gateway, testing, etc.)
- * - `"ens"` &mdash; [ensdomains/offchain-resolver](https://github.com/ensdomains/offchain-resolver/)
- * - `"tor"` &mdash; TheOffchainResolver (TOR)
+ * Turns an answer into the response bytes the onchain verifier expects.
+ * Built in: {@link rawProtocol}, {@link ensProtocol}, {@link torProtocol}. Write your own for any other
+ * verifier: CCIP-Read clients pass the response to the contract as-is, so only the contract has to understand it.
  */
-export type Protocol = "raw" | SignedProtocol;
+export type Protocol = {
+	/** For logs, eg. `"tor"`. */
+	readonly name: string;
+	/** Address of the signer, if it has one, eg. for the TOR context. */
+	readonly signerAddress?: Address | undefined;
+	sign(parameters: ProtocolSignParameters): Hex | PromiseLike<Hex>;
+};
 
-/** Validates a protocol name. */
+/** Validates a protocol: a `name` and a `sign()` function. */
 export function checkProtocol(protocol: Protocol): Protocol {
-	switch (protocol) {
-		case "raw":
-		case "ens":
-		case "tor":
-			return protocol;
-		default:
-			throw new TypeError(`unknown protocol: ${protocol satisfies never}`);
+	if (typeof protocol?.name !== "string" || typeof protocol.sign !== "function") {
+		throw new TypeError("invalid protocol: expected { name, sign }");
 	}
+	return protocol;
+}
+
+/** Unsigned: the response is the answer itself (EVM Gateway, testing, etc.). */
+export const rawProtocol: Protocol = Object.freeze({
+	name: "raw",
+	sign: ({ result }: ProtocolSignParameters) => result,
+});
+
+/**
+ * [ensdomains/offchain-resolver](https://github.com/ensdomains/offchain-resolver/):
+ * `abi.encode(bytes result, uint64 expires, bytes sig)`.
+ */
+export function ensProtocol(signer: SignerLike): Protocol {
+	return signedProtocol("ens", signer);
+}
+
+/** TheOffchainResolver (TOR): `abi.encode(bytes sig, uint64 expires, bytes result)`. */
+export function torProtocol(signer: SignerLike): Protocol {
+	return signedProtocol("tor", signer);
+}
+
+function signedProtocol(name: SignedProtocolName, signerLike: SignerLike): Protocol {
+	const signer = toSigner(signerLike);
+	return Object.freeze({
+		name,
+		signerAddress: signer.address,
+		sign: ({ origin, expires, calldata, result }: ProtocolSignParameters) =>
+			signResponse({ protocol: name, signer, origin, expires, calldata, result }),
+	});
 }
 
 /** Signs raw 32-byte hashes, eg. a viem `LocalAccount`. */
@@ -51,7 +95,7 @@ export function toSigner(signer: SignerLike): Signer {
 }
 
 export type ResponseHashParameters = {
-	protocol: SignedProtocol;
+	protocol: SignedProtocolName;
 	/** Contract that will verify the response. */
 	origin: Address;
 	/** Unix timestamp in seconds. */
@@ -100,7 +144,7 @@ export async function signResponse({
 }
 
 export type VerifyResponseParameters = {
-	protocol: SignedProtocol;
+	protocol: SignedProtocolName;
 	/** Signed response from the gateway. */
 	response: Hex;
 	/** Calldata that was sent to the gateway. */

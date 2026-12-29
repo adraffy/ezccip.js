@@ -4,9 +4,14 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
 	EZCCIP,
 	type EZCCIPOptions,
+	ensProtocol,
 	getResponseHash,
-	type SignedProtocol,
+	type Protocol,
+	type ProtocolSignParameters,
+	rawProtocol,
+	type SignedProtocolName,
 	type SignerLike,
+	torProtocol,
 	toSigner,
 	verifyResponse,
 } from "../src/index.js";
@@ -35,37 +40,38 @@ describe("toSigner", () => {
 	test("requires sign()", () => expect(() => toSigner({ address })).toThrow());
 });
 
-test("default protocol", () => {
-	expect(new EZCCIP().protocol).toBe("raw");
-	expect(new EZCCIP({ signer: privateKey }).protocol).toBe("ens");
-	expect(new EZCCIP({ signer: privateKey, protocol: "tor" }).protocol).toBe("tor");
+test("default protocol is raw", () => {
+	expect(new EZCCIP().protocol).toBe(rawProtocol);
+	expect(rawProtocol.name).toBe("raw");
+	expect(rawProtocol.signerAddress).toBeUndefined();
 });
 
-test("set signer and protocol after construction", async () => {
-	const ezccip = new EZCCIP();
-	ezccip.addFunctionHandler(fn, ([s]) => [s]);
-	ezccip.signer = privateKey;
-	expect(ezccip.signer?.address).toBe(address);
-	expect(ezccip.signerAddress).toBe(address);
-	expect(ezccip.protocol).toBe("raw"); // unchanged
-	ezccip.protocol = "tor";
+test("set protocol after construction", async () => {
+	const ezccip = make();
+	ezccip.protocol = torProtocol(privateKey);
+	expect(ezccip.protocol.signerAddress).toBe(address);
 	const { data: response } = await ezccip.handleRequest(sender, request);
 	expect((await verifyResponse({ protocol: "tor", response, calldata: request, origin: sender })).signer).toBe(address);
-	ezccip.signer = undefined;
-	expect(ezccip.signer).toBeUndefined();
-	expect(ezccip.handleRequest(sender, request)).rejects.toThrow("requires a signer");
-	ezccip.protocol = "raw";
-	expect(decode((await ezccip.handleRequest(sender, request)).data)).toBe("chonk");
+	ezccip.protocol = rawProtocol;
+	expect(decode((await ezccip.handleRequest(sender, request)).data)).toBe("CHONK");
+	expect(() => {
+		ezccip.protocol = "tor" as never;
+	}).toThrow("invalid protocol");
+	expect(() => new EZCCIP({ protocol: { name: "x" } as never })).toThrow("invalid protocol");
+	expect(make().handleRequest(sender, request, { protocol: {} as never })).rejects.toThrow("invalid protocol");
 });
 
 test("raw", async () => {
 	const { data, context } = await make().handleRequest(sender, request);
-	expect(context.protocol).toBe("raw");
+	expect(context.protocol).toBe(rawProtocol);
 	expect(decode(data)).toBe("CHONK");
 });
 
-for (const protocol of ["ens", "tor"] as const satisfies SignedProtocol[]) {
-	describe(protocol, () => {
+for (const [name, createProtocol] of [
+	["ens", ensProtocol],
+	["tor", torProtocol],
+] as const satisfies [SignedProtocolName, (signer: SignerLike) => Protocol][]) {
+	describe(name, () => {
 		const signers: Record<string, SignerLike> = {
 			"private key": privateKey,
 			"viem account": privateKeyToAccount(privateKey),
@@ -73,11 +79,12 @@ for (const protocol of ["ens", "tor"] as const satisfies SignedProtocol[]) {
 		};
 		for (const [label, signer] of Object.entries(signers)) {
 			test(label, async () => {
-				const ezccip = make({ signer, protocol, ttl: 30 });
-				expect(ezccip.signerAddress).toBe(address);
-				const { data: response, context } = await ezccip.handleRequest(sender, request, { origin });
-				expect(context.protocol).toBe(protocol);
-				const verified = await verifyResponse({ protocol, response, calldata: request, origin });
+				const protocol = createProtocol(signer);
+				expect(protocol.name).toBe(name);
+				expect(protocol.signerAddress).toBe(address);
+				const ezccip = make({ protocol, ttl: 30 });
+				const { data: response } = await ezccip.handleRequest(sender, request, { origin });
+				const verified = await verifyResponse({ protocol: name, response, calldata: request, origin });
 				expect(verified.signer).toBe(address);
 				expect(decode(verified.result)).toBe("CHONK");
 				const now = Math.floor(Date.now() / 1000);
@@ -87,30 +94,26 @@ for (const protocol of ["ens", "tor"] as const satisfies SignedProtocol[]) {
 		}
 
 		test("origin defaults to sender", async () => {
-			const { data: response } = await make({ signer: privateKey, protocol }).handleRequest(sender, request);
-			expect((await verifyResponse({ protocol, response, calldata: request, origin: sender })).signer).toBe(address);
-			expect((await verifyResponse({ protocol, response, calldata: request, origin })).signer).not.toBe(address);
+			const { data: response } = await make({ protocol: createProtocol(privateKey) }).handleRequest(sender, request);
+			const verify = (origin: `0x${string}`) => verifyResponse({ protocol: name, response, calldata: request, origin });
+			expect((await verify(sender)).signer).toBe(address);
+			expect((await verify(origin)).signer).not.toBe(address);
 		});
 
-		test("per-request signer", async () => {
+		test("per-request protocol", async () => {
 			const other = generatePrivateKey();
-			const { data: response } = await make({ signer: privateKey, protocol }).handleRequest(sender, request, {
-				signer: other,
-			});
-			const verified = await verifyResponse({ protocol, response, calldata: request, origin: sender });
+			const ezccip = make({ protocol: createProtocol(privateKey) });
+			const { data: response } = await ezccip.handleRequest(sender, request, { protocol: createProtocol(other) });
+			const verified = await verifyResponse({ protocol: name, response, calldata: request, origin: sender });
 			expect(verified.signer).toBe(privateKeyToAccount(other).address);
-		});
-
-		test("requires signer", async () => {
-			expect(make({ protocol }).handleRequest(sender, request)).rejects.toThrow("requires a signer");
 		});
 	});
 }
 
-test("handler changes protocol", async () => {
-	const ezccip = new EZCCIP({ signer: privateKey, protocol: "raw" });
+test("handler changes protocol, ttl, and origin", async () => {
+	const ezccip = new EZCCIP();
 	ezccip.addFunctionHandler(fn, ([s], ctx) => {
-		ctx.protocol = "tor";
+		ctx.protocol = torProtocol(privateKey);
 		ctx.ttl = 1000;
 		ctx.origin = origin;
 		return [s];
@@ -122,6 +125,27 @@ test("handler changes protocol", async () => {
 	expect(isHex(verified.result)).toBe(true);
 });
 
+test("custom protocol", async () => {
+	const seen: ProtocolSignParameters[] = [];
+	const custom: Protocol = {
+		name: "custom",
+		async sign(parameters) {
+			seen.push(parameters);
+			return concat(["0xc0ffee", parameters.result]);
+		},
+	};
+	const ezccip = make({ protocol: custom, ttl: 5 });
+	const { data } = await ezccip.handleRequest(sender, request, { origin, chainId: 10 });
+	expect(seen).toHaveLength(1);
+	const [{ result, ...rest }] = seen as [ProtocolSignParameters];
+	expect(data).toBe(concat(["0xc0ffee", result]));
+	expect(decode(result)).toBe("CHONK");
+	expect(rest.origin).toBe(origin);
+	expect(rest.chainId).toBe(10);
+	expect(rest.calldata).toBe(request);
+	expect(Number(rest.expires)).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) + 4);
+});
+
 // packed layouts expected by the onchain verifiers
 test("hash layout", () => {
 	const p = { origin, expires: 1n, calldata: "0x12345678", result: "0x" } as const;
@@ -130,21 +154,9 @@ test("hash layout", () => {
 	expect(getResponseHash({ protocol: "tor", ...p })).toBe(keccak256(concat(tail)));
 });
 
-test("handler changes signer", async () => {
-	const other = generatePrivateKey();
-	const ezccip = new EZCCIP({ signer: privateKey });
-	ezccip.addFunctionHandler(fn, ([s], ctx) => {
-		ctx.signer = other; // private key or LocalAccount
-		return [s];
-	});
-	const { data: response } = await ezccip.handleRequest(sender, request);
-	const verified = await verifyResponse({ protocol: "ens", response, calldata: request, origin: sender });
-	expect(verified.signer).toBe(privateKeyToAccount(other).address);
-});
-
 describe("verifyResponse", () => {
 	test("expired", async () => {
-		const ezccip = make({ signer: privateKey, ttl: 10 });
+		const ezccip = make({ protocol: ensProtocol(privateKey), ttl: 10 });
 		const { data: response } = await ezccip.handleRequest(sender, request);
 		const now = Math.floor(Date.now() / 1000) + 11;
 		expect(verifyResponse({ protocol: "ens", response, calldata: request, origin: sender, now })).rejects.toThrow(
@@ -152,14 +164,14 @@ describe("verifyResponse", () => {
 		);
 	});
 	test("valid through its last second, like the onchain verifiers", async () => {
-		const { data: response } = await make({ signer: privateKey }).handleRequest(sender, request);
+		const { data: response } = await make({ protocol: ensProtocol(privateKey) }).handleRequest(sender, request);
 		const { expires } = await verifyResponse({ protocol: "ens", response, calldata: request, origin: sender });
 		const p = { protocol: "ens", response, calldata: request, origin: sender } as const;
 		expect((await verifyResponse({ ...p, now: expires })).expires).toBe(expires);
 		expect(verifyResponse({ ...p, now: expires + 1n })).rejects.toThrow("expired");
 	});
 	test("expected signer", async () => {
-		const { data: response } = await make({ signer: privateKey }).handleRequest(sender, request);
+		const { data: response } = await make({ protocol: ensProtocol(privateKey) }).handleRequest(sender, request);
 		const verify = (signer: `0x${string}`) =>
 			verifyResponse({ protocol: "ens", response, calldata: request, origin: sender, signer });
 		expect((await verify(address)).signer).toBe(address);
