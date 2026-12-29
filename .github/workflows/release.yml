@@ -1,0 +1,51 @@
+# Publishes to npm when a GitHub release is published, using npm trusted publishing (OIDC):
+# no npm token is stored, and the package gets a provenance attestation.
+# One-time setup on npmjs.com: package settings > Trusted publishing > GitHub Actions,
+# with repository adraffy/ezccip.js and workflow release.yml.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write # for npm trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
+
+      - name: Check the tag matches package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "release tag $TAG does not match package.json version v$version"
+            exit 1
+          fi
+
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run lint
+      - run: bun test
+      - run: bun run build
+      - run: node scripts/smoke.mjs
+
+      # the checks above replace prepublishOnly; pre-release versions (eg. 0.4.0-beta.1) publish as "next"
+      - name: Publish
+        run: |
+          version=$(node -p "require('./package.json').version")
+          case "$version" in
+            *-*) npm publish --ignore-scripts --tag next ;;
+            *) npm publish --ignore-scripts ;;
+          esac

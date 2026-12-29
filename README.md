@@ -97,7 +97,7 @@ await serveEZCCIP(ezccip, { port: 8016 }); // Node, Bun, Deno (from "@adraffy/ez
 
 - throw a `CCIPReadError` to send its message and status to the client, eg. `new CCIPReadError("not found", { status: 404 })`
 - `handleRequest()` throws; the HTTP adapters turn other errors into `500` `{"message": "internal error"}`, and log the real error when `log` is on
-- bad requests and calldata are `400`, unknown functions are `404`
+- bad requests and calldata are `400`, unknown functions are `404`, other HTTP methods are `405`, and `serveEZCCIP` rejects bodies over 1 MiB with `413`
 - inside `multicall()`, each failed subcall is answered with `Error(string)` using the same rule
 
 #### Multicall
@@ -108,6 +108,33 @@ await serveEZCCIP(ezccip, { port: 8016 }); // Node, Bun, Deno (from "@adraffy/ez
 - `multicall([resolve(name, ...), ...])`
 - `resolve(name, multicall([...]))`
 - `multicall([resolve(name, multicall([...])), ...])`
+
+### Protocols
+
+A protocol turns the handlers' answer into the response bytes the onchain verifier expects. Set one on `EZCCIP`, per request in `handleRequest()`, or in a handler on `ctx.protocol`. The protocol holds its own signer, so changing the protocol is also how you change the signer.
+
+- `rawProtocol` &mdash; the answer itself, unsigned (the default)
+- `ensProtocol(signer)` &mdash; `abi.encode(bytes result, uint64 expires, bytes sig)`, signing `keccak256(0x1900 . origin . expires . keccak256(calldata) . keccak256(result))`
+- `torProtocol(signer)` &mdash; `abi.encode(bytes sig, uint64 expires, bytes result)`, signing `keccak256(origin . expires . keccak256(calldata) . keccak256(result))`
+
+`signer` is a private key, a viem `LocalAccount`, or any `{ address, sign({ hash }) }`. Both formats are secp256k1 ECDSA: the verifier recovers the signer from the signature.
+
+#### Custom protocols
+
+A protocol is any `{ name, sign }`. CCIP-Read clients pass the response to the contract as-is, so a new format only has to match its onchain verifier, eg. a non-ECDSA or post-quantum scheme:
+
+```ts
+const myProtocol: Protocol = {
+    name: "mine", // for logs
+    signerAddress: undefined, // optional, shown in serveEZCCIP's startup log
+    async sign({ origin, chainId, expires, calldata, result }) {
+        return encodeAbiParameters(parseAbiParameters("bytes, uint64, bytes"), [result, expires, await mySign(origin, expires, calldata, result)]);
+    },
+};
+new EZCCIP({ protocol: myProtocol });
+```
+
+`expires` comes from `ttl`, and `calldata` is the request's calldata.
 
 ### HTTP
 
@@ -184,7 +211,7 @@ await ezccip.handleRequest(sender, calldata, { extra: { ip } });
   - pass `parseOrigin: (url: URL) => { origin?, chainId? }` to read them some other way
 - or, pass them to `handleRequest(sender, calldata, { origin, chainId })`
 - if there's no origin, `origin = sender`; if there's no chain, `chainId` is `undefined`
-- `origin` is signed (`"ens"`, `"tor"`); `chainId` is only for handlers, eg. to pick which network to read
+- `origin` and `chainId` are passed to the [protocol](#protocols): `ensProtocol` and `torProtocol` sign `origin`, and ignore `chainId`, which is for handlers, eg. to pick which network to read
 
 ### Unknown names vs empty records
 
@@ -213,33 +240,6 @@ const res = await processENSIP10(record, calldata); // (record, calldata, option
 
 `addr()` values for EVM coin types (`60`, and [ENSIP-11](https://docs.ens.domains/ensip/11) chains including the default) must be 20 bytes or empty; anything else throws. Other coin types are returned as-is. Empty bytes (`"0x"`) count as no address, so the [ENSIP-19](https://docs.ens.domains/ensip/19) default address still applies.
 
-### Protocols
-
-A protocol turns the handlers' answer into the response bytes the onchain verifier expects. Set one on `EZCCIP`, per request in `handleRequest()`, or in a handler on `ctx.protocol`. The protocol holds its own signer, so changing the protocol is also how you change the signer.
-
-- `rawProtocol` &mdash; the answer itself, unsigned (the default)
-- `ensProtocol(signer)` &mdash; `abi.encode(bytes result, uint64 expires, bytes sig)`, signing `keccak256(0x1900 . origin . expires . keccak256(calldata) . keccak256(result))`
-- `torProtocol(signer)` &mdash; `abi.encode(bytes sig, uint64 expires, bytes result)`, signing `keccak256(origin . expires . keccak256(calldata) . keccak256(result))`
-
-`signer` is a private key, a viem `LocalAccount`, or any `{ address, sign({ hash }) }`. Both formats are secp256k1 ECDSA: the verifier recovers the signer from the signature.
-
-#### Custom protocols
-
-A protocol is any `{ name, sign }`. CCIP-Read clients pass the response to the contract as-is, so a new format only has to match its onchain verifier, eg. a non-ECDSA or post-quantum scheme:
-
-```ts
-const myProtocol: Protocol = {
-    name: "mine", // for logs
-    signerAddress: undefined, // optional, shown in serveEZCCIP's startup log
-    async sign({ origin, chainId, expires, calldata, result }) {
-        return encodeAbiParameters(parseAbiParameters("bytes, uint64, bytes"), [result, expires, await mySign(origin, expires, calldata, result)]);
-    },
-};
-new EZCCIP({ protocol: myProtocol });
-```
-
-`expires` comes from `ttl`, and `calldata` is the request's calldata.
-
 ### Recovering responses
 
 Decodes an `"ens"` or `"tor"` response and recovers its signer, checking it the way the onchain verifier would: throws if it has expired, or if `signer` is given and doesn't match. Useful for tests; serving doesn't need it, since the contract verifies.
@@ -262,35 +262,8 @@ bun run build  # dist/
 bun run smoke  # build, then run dist/ on Node
 ```
 
-### Migrating from 0.2
+Releases publish to npm automatically when a GitHub release is published; see [Releasing](https://github.com/adraffy/ezccip.js/blob/main/AGENTS.md#releasing).
 
-- signers live in protocols: `new EZCCIP({ signer, protocol: "tor" })` &rarr; `new EZCCIP({ protocol: torProtocol(signer) })`, and `{ signer }` alone (was `"ens"`) &rarr; `ensProtocol(signer)`
-- protocols are objects, not names: `"raw"` &rarr; `rawProtocol`, and `ctx.protocol.name` is the name
-- `ezccip.signer` and `ezccip.signerAddress` &rarr; `ezccip.protocol = ...` and `ezccip.protocol.signerAddress`
-- `ctx.signer` and the `signer` option of `handleRequest()` &rarr; set `protocol` instead
-- `serveEZCCIP(resolve, { signer })` &rarr; `serveEZCCIP(resolve, { protocol: ensProtocol(signer) })`
-- `EZCCIPServer.context` (the TOR context) is removed; the startup log shows the signer
-- `SignedProtocol` &rarr; `RecoverableProtocolName` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`): what sets these formats apart is that the verifier recovers the signer from the signature, not that they're signed, since a custom protocol can be signed too
-- `verifyResponse` &rarr; `recoverResponse` (same parameters and checks; it only applies to the ECDSA formats, since it recovers the signer)
+## Migrating
 
-### Migrating from 0.1
-
-- `ethers` &rarr; `viem` (peer dependency); values are `Hex` strings and `bigint`
-- `signingKey` and `protocol: "tor"` &rarr; `protocol: torProtocol(privateKey)` (private key or viem `LocalAccount`); the default is `rawProtocol` (was `"tor"`); change it later with `ezccip.protocol = ...`
-- `serve()` from `@adraffy/ezccip/serve` &rarr; `serveEZCCIP(ezccip, options)` or `serveEZCCIP(resolve, options)` (the default signing key is random; `server` is still a `node:http` server; `signer` &rarr; `ezccip.protocol.signerAddress`; `context` is gone; `resolvers` &rarr; `parseOrigin`); or `createFetchHandler(ezccip)` for fetch-based runtimes
-- `register(abi, impl)` &rarr; one function per call: `addFunctionHandler(signature | AbiFunction, (args, ctx, history) => ...)` or `addAbiHandler(abi, functionName, ...)`; signatures must be valid human-readable ABI, starting with `function `
-- extra context keys (eg. `context.ip`) &rarr; `ctx.extra.ip`
-- `ttlSec` &rarr; `ttl`, `context.signingKey` &rarr; `ctx.protocol = ensProtocol(key)`, and `context.history` &rarr; the handler's third argument
-- `enableENSIP10(fn, options)` &rarr; `enableENSIP10({ resolve: fn, ...options })`; `throwErrors` &rarr; `throwUnsupported`
-- `addr()` values for EVM coin types must be 20 bytes (were truncated or padded)
-- unknown functions are `404` and bad calldata `400` (both were `500`); non-`CCIPReadError` messages are hidden from clients
-- `handleRead(sender, calldata, config)` &rarr; `handleRequest(sender, calldata, { origin, chainId, protocol, ttl, extra })`
-- `log` / `formatError` options &rarr; `log: boolean` on `serveEZCCIP` (default on) and `createFetchHandler`
-- `serveEZCCIP` sets `ctx.extra.ip`; `context.url` is gone (use `parseOrigin` or call `handleRequest()` yourself)
-- the origin is read from the query (`?origin=0x...&chainId=1`), not the first `/0x...` path component; for existing URLs with the origin in the path, pass `parseOrigin: (url) => ({ origin: url.pathname.match(/\/(0x[0-9a-f]{40})(?=\/|$)/i)?.[1] })`
-- `recursionLimit` removed &mdash; `multicall` is only allowed at the top level (see [Multicall](#multicall))
-- `History` only builds the log line: set `name` or `show` (an array, or `false`); `enter()` &rarr; `addChild()`, `then()` &rarr; `addInner()`, `next` &rarr; `inner`
-- `ENSRecord.ABI(contentTypes)` receives a `bigint` and returns `type` as a `bigint`; `pubkey()` returns `x` and `y` as `bigint` or `Hex` (no `number`)
-- `unreachableAsEmpty` removed &mdash; return `{}` from `resolve` for names that exist without records (see [Unknown names vs empty records](#unknown-names-vs-empty-records))
-- `labels_from_dns_encoded` &rarr; `dnsDecodeLabels` (or `dnsDecodeName` for the joined name), `error_with` &rarr; `CCIPReadError`
-- `RESOLVE_ABI` &rarr; `resolverAbi`; `multicall` is no longer a handler (`findHandler("multicall")` is `undefined`)
+Upgrading from 0.1 (the JavaScript version) or 0.2? See [docs/migration.md](https://github.com/adraffy/ezccip.js/blob/main/docs/migration.md).
