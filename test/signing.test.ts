@@ -8,9 +8,9 @@ import {
 	getResponseHash,
 	type Protocol,
 	type ProtocolSignParameters,
+	type RecoverableProtocolName,
 	rawProtocol,
 	recoverResponse,
-	type SignedProtocolName,
 	type SignerLike,
 	torProtocol,
 	toSigner,
@@ -72,7 +72,7 @@ test("raw", async () => {
 for (const [name, createProtocol] of [
 	["ens", ensProtocol],
 	["tor", torProtocol],
-] as const satisfies [SignedProtocolName, (signer: SignerLike) => Protocol][]) {
+] as const satisfies [RecoverableProtocolName, (signer: SignerLike) => Protocol][]) {
 	describe(name, () => {
 		const signers: Record<string, SignerLike> = {
 			"private key": privateKey,

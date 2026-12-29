@@ -13,8 +13,11 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-/** Response formats signed with a {@link Signer} (secp256k1 ECDSA, recovered onchain). */
-export type SignedProtocolName = "ens" | "tor";
+/**
+ * Built-in formats whose verifier recovers the signer from the signature (secp256k1 ECDSA), so the response
+ * doesn't say who signed it. Used by {@link signResponse}, {@link getResponseHash}, and {@link recoverResponse}.
+ */
+export type RecoverableProtocolName = "ens" | "tor";
 
 /** What a protocol signs: the answer, and what it answers. */
 export type ProtocolSignParameters = {
@@ -62,15 +65,15 @@ export const rawProtocol: Protocol = Object.freeze({
  * `abi.encode(bytes result, uint64 expires, bytes sig)`.
  */
 export function ensProtocol(signer: SignerLike): Protocol {
-	return signedProtocol("ens", signer);
+	return recoverableProtocol("ens", signer);
 }
 
 /** TheOffchainResolver (TOR): `abi.encode(bytes sig, uint64 expires, bytes result)`. */
 export function torProtocol(signer: SignerLike): Protocol {
-	return signedProtocol("tor", signer);
+	return recoverableProtocol("tor", signer);
 }
 
-function signedProtocol(name: SignedProtocolName, signerLike: SignerLike): Protocol {
+function recoverableProtocol(name: RecoverableProtocolName, signerLike: SignerLike): Protocol {
 	const signer = toSigner(signerLike);
 	return Object.freeze({
 		name,
@@ -95,7 +98,7 @@ export function toSigner(signer: SignerLike): Signer {
 }
 
 export type ResponseHashParameters = {
-	protocol: SignedProtocolName;
+	protocol: RecoverableProtocolName;
 	/** Contract that will verify the response. */
 	origin: Address;
 	/** Unix timestamp in seconds. */
@@ -144,7 +147,7 @@ export async function signResponse({
 }
 
 export type RecoverResponseParameters = {
-	protocol: SignedProtocolName;
+	protocol: RecoverableProtocolName;
 	/** Signed response from the gateway. */
 	response: Hex;
 	/** Calldata that was sent to the gateway. */

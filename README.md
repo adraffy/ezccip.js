@@ -270,7 +270,7 @@ bun run smoke  # build, then run dist/ on Node
 - `ctx.signer` and the `signer` option of `handleRequest()` &rarr; set `protocol` instead
 - `serveEZCCIP(resolve, { signer })` &rarr; `serveEZCCIP(resolve, { protocol: ensProtocol(signer) })`
 - `EZCCIPServer.context` (the TOR context) is removed; the startup log shows the signer
-- `SignedProtocol` &rarr; `SignedProtocolName` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`)
+- `SignedProtocol` &rarr; `RecoverableProtocolName` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`): what sets these formats apart is that the verifier recovers the signer from the signature, not that they're signed, since a custom protocol can be signed too
 - `verifyResponse` &rarr; `recoverResponse` (same parameters and checks; it only applies to the ECDSA formats, since it recovers the signer)
 
 ### Migrating from 0.1
