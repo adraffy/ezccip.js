@@ -14,10 +14,11 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 
 /**
- * Built-in formats whose verifier recovers the signer from the signature (secp256k1 ECDSA), so the response
- * doesn't say who signed it. Used by {@link signResponse}, {@link getResponseHash}, and {@link recoverResponse}.
+ * Built-in signed response formats, of {@link ensProtocol} and {@link torProtocol}: how the response is hashed and laid out.
+ * The response doesn't say who signed it: the verifier either recovers the signer (secp256k1 ECDSA) or checks a signer
+ * it already knows (eg. ERC-7913). Used by {@link signResponse}, {@link getResponseHash}, and {@link recoverResponse}.
  */
-export type RecoverableProtocolName = "ens" | "tor";
+export type SignedFormat = "ens" | "tor";
 
 /** What a protocol signs: the answer, and what it answers. */
 export type ProtocolSignParameters = {
@@ -41,7 +42,7 @@ export type ProtocolSignParameters = {
 export type Protocol = {
 	/** For logs, eg. `"tor"`. */
 	readonly name: string;
-	/** Address of the signer, if it has one, eg. for the TOR context. */
+	/** The signer's address, if it has one, eg. for logs. */
 	readonly signerAddress?: Address | undefined;
 	sign(parameters: ProtocolSignParameters): Hex | PromiseLike<Hex>;
 };
@@ -60,20 +61,27 @@ export const rawProtocol: Protocol = Object.freeze({
 	sign: ({ result }: ProtocolSignParameters) => result,
 });
 
+/** A protocol that signs with a {@link Signer}, as returned by {@link ensProtocol} and {@link torProtocol}. */
+export type SignerProtocol = Protocol & {
+	readonly name: SignedFormat;
+	/** The `address` of the signer it was created with. */
+	readonly signerAddress: Address;
+};
+
 /**
  * [ensdomains/offchain-resolver](https://github.com/ensdomains/offchain-resolver/):
  * `abi.encode(bytes result, uint64 expires, bytes sig)`.
  */
-export function ensProtocol(signer: SignerLike): Protocol {
-	return recoverableProtocol("ens", signer);
+export function ensProtocol(signer: SignerLike): SignerProtocol {
+	return signerProtocol("ens", signer);
 }
 
 /** TheOffchainResolver (TOR): `abi.encode(bytes sig, uint64 expires, bytes result)`. */
-export function torProtocol(signer: SignerLike): Protocol {
-	return recoverableProtocol("tor", signer);
+export function torProtocol(signer: SignerLike): SignerProtocol {
+	return signerProtocol("tor", signer);
 }
 
-function recoverableProtocol(name: RecoverableProtocolName, signerLike: SignerLike): Protocol {
+function signerProtocol(name: SignedFormat, signerLike: SignerLike): SignerProtocol {
 	const signer = toSigner(signerLike);
 	return Object.freeze({
 		name,
@@ -98,7 +106,7 @@ export function toSigner(signer: SignerLike): Signer {
 }
 
 export type ResponseHashParameters = {
-	protocol: RecoverableProtocolName;
+	protocol: SignedFormat;
 	/** Contract that will verify the response. */
 	origin: Address;
 	/** Unix timestamp in seconds. */
@@ -147,7 +155,7 @@ export async function signResponse({
 }
 
 export type RecoverResponseParameters = {
-	protocol: RecoverableProtocolName;
+	protocol: SignedFormat;
 	/** Signed response from the gateway. */
 	response: Hex;
 	/** Calldata that was sent to the gateway. */
@@ -161,8 +169,9 @@ export type RecoverResponseParameters = {
 };
 
 /**
- * Decodes an `"ens"` or `"tor"` response and recovers its signer (ECDSA), checking it the way the onchain
- * verifier would: throws if it has expired, or if `signer` is set and doesn't match. For tests: serving doesn't need it.
+ * Decodes an `"ens"` or `"tor"` response and recovers its signer (secp256k1 ECDSA), checking it the way a recovering
+ * onchain verifier would: throws if it has expired, or if `signer` is set and doesn't match. It doesn't apply to signers
+ * that verifiers check another way (eg. ERC-7913). For tests: serving doesn't need it.
  */
 export async function recoverResponse({
 	protocol,

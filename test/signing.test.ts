@@ -1,5 +1,14 @@
-import { describe, expect, test } from "bun:test";
-import { concat, decodeFunctionResult, encodeFunctionData, isHex, keccak256, numberToHex, parseAbiItem } from "viem";
+import { describe, expect, expectTypeOf, test } from "bun:test";
+import {
+	type Address,
+	concat,
+	decodeFunctionResult,
+	encodeFunctionData,
+	isHex,
+	keccak256,
+	numberToHex,
+	parseAbiItem,
+} from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
 	EZCCIP,
@@ -8,10 +17,11 @@ import {
 	getResponseHash,
 	type Protocol,
 	type ProtocolSignParameters,
-	type RecoverableProtocolName,
 	rawProtocol,
 	recoverResponse,
+	type SignedFormat,
 	type SignerLike,
+	type SignerProtocol,
 	torProtocol,
 	toSigner,
 } from "../src/index.js";
@@ -72,7 +82,7 @@ test("raw", async () => {
 for (const [name, createProtocol] of [
 	["ens", ensProtocol],
 	["tor", torProtocol],
-] as const satisfies [RecoverableProtocolName, (signer: SignerLike) => Protocol][]) {
+] as const satisfies [SignedFormat, (signer: SignerLike) => SignerProtocol][]) {
 	describe(name, () => {
 		const signers: Record<string, SignerLike> = {
 			"private key": privateKey,
@@ -84,6 +94,8 @@ for (const [name, createProtocol] of [
 				const protocol = createProtocol(signer);
 				expect(protocol.name).toBe(name);
 				expect(protocol.signerAddress).toBe(address);
+				expectTypeOf(protocol.signerAddress).toEqualTypeOf<Address>(); // required: no `!` needed
+				expectTypeOf(protocol).toExtend<Protocol>();
 				const ezccip = make({ protocol, ttl: 30 });
 				const { data: response } = await ezccip.handleRequest(sender, request, { origin });
 				const verified = await recoverResponse({ protocol: name, response, calldata: request, origin });
