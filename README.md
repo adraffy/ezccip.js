@@ -117,7 +117,15 @@ A protocol turns the handlers' answer into the response bytes the onchain verifi
 - `ensProtocol(signer)` &mdash; `abi.encode(bytes result, uint64 expires, bytes sig)`, signing `keccak256(0x1900 . origin . expires . keccak256(calldata) . keccak256(result))`
 - `torProtocol(signer)` &mdash; `abi.encode(bytes sig, uint64 expires, bytes result)`, signing `keccak256(origin . expires . keccak256(calldata) . keccak256(result))`
 
-`signer` is a private key, a viem `LocalAccount`, or any `{ address, sign({ hash }) }`. Both formats are secp256k1 ECDSA: the verifier recovers the signer from the signature.
+`signer` is a private key, a viem `LocalAccount`, or any `{ address, sign({ hash }) }`. The response doesn't say who signed it: the verifier either recovers the signer from a secp256k1 ECDSA signature, or checks a signer it already knows (eg. an [ERC-7913](https://eips.ethereum.org/EIPS/eip-7913) key), in which case `sign()` can return any signature.
+
+`ensProtocol()` and `torProtocol()` return a `SignerProtocol`, whose `signerAddress` is always set, so keep it to read the address without a check:
+
+```ts
+const protocol = torProtocol(privateKey);
+const ezccip = new EZCCIP({ protocol });
+protocol.signerAddress; // Address (ezccip.protocol is any Protocol, so there it's Address | undefined)
+```
 
 #### Custom protocols
 
@@ -242,7 +250,7 @@ const res = await processENSIP10(record, calldata); // (record, calldata, option
 
 ### Recovering responses
 
-Decodes an `"ens"` or `"tor"` response and recovers its signer, checking it the way the onchain verifier would: throws if it has expired, or if `signer` is given and doesn't match. Useful for tests; serving doesn't need it, since the contract verifies.
+Decodes an `"ens"` or `"tor"` response and recovers its signer (secp256k1 ECDSA), checking it the way a recovering onchain verifier would: throws if it has expired, or if `signer` is given and doesn't match. Useful for tests; serving doesn't need it, since the contract verifies.
 
 ```ts
 import { recoverResponse } from "@adraffy/ezccip";

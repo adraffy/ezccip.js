@@ -2,6 +2,11 @@
 
 Breaking changes between versions of `@adraffy/ezccip`. See the [README](../README.md) for the current API.
 
+## Migrating from 0.3.0
+
+- `RecoverableProtocolName` (0.3.0) &rarr; `SignedFormat` (still `"ens" | "tor"`): whether the signer is recovered is up to the verifier, not the format
+- `ensProtocol()` and `torProtocol()` return a `SignerProtocol`, whose `signerAddress` is an `Address`, not `Address | undefined`
+
 ## Migrating from 0.2
 
 - signers live in protocols: `new EZCCIP({ signer, protocol: "tor" })` &rarr; `new EZCCIP({ protocol: torProtocol(signer) })`, and `{ signer }` alone (was `"ens"`) &rarr; `ensProtocol(signer)`
@@ -10,8 +15,8 @@ Breaking changes between versions of `@adraffy/ezccip`. See the [README](../READ
 - `ctx.signer` and the `signer` option of `handleRequest()` &rarr; set `protocol` instead
 - `serveEZCCIP(resolve, { signer })` &rarr; `serveEZCCIP(resolve, { protocol: ensProtocol(signer) })`
 - `EZCCIPServer.context` (the TOR context) is removed; the startup log shows the signer
-- `SignedProtocol` &rarr; `RecoverableProtocolName` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`)
-- `verifyResponse` &rarr; `recoverResponse` (same parameters and checks; it only applies to the ECDSA formats, since it recovers the signer)
+- `SignedProtocol` &rarr; `SignedFormat` (still `"ens" | "tor"`, for `signResponse`, `getResponseHash`, and `recoverResponse`; named `RecoverableProtocolName` in 0.3.0)
+- `verifyResponse` &rarr; `recoverResponse` (same parameters and checks; it only applies when the signer is recovered from a secp256k1 ECDSA signature)
 
 ## Migrating from 0.1
 
